@@ -24,6 +24,7 @@ import com.pixplaze.api.web.service.server.event.MinecraftServerChanged;
 import com.pixplaze.api.web.service.server.event.MinecraftServerCreated;
 import com.pixplaze.api.web.service.server.event.MinecraftServerHostsChanged;
 import com.pixplaze.api.web.service.server.event.MinecraftServerRatingChanged;
+import com.pixplaze.api.web.util.AddressUtils;
 import com.pixplaze.api.web.util.NullUtils;
 import com.pixplaze.api.web.util.PagingUtils;
 import jakarta.validation.constraints.NotBlank;
@@ -239,7 +240,11 @@ public class MinecraftServerService {
             return;
         }
 
-        minecraftServerRepository.upsertHosts(serverId, hosts);
+        final var normalizedHosts = hosts.stream()
+                .map(h -> new MinecraftServerHostInfo(h.minecraftServerId(), AddressUtils.normalize(h.address()), h.port(), h.type()))
+                .toList();
+
+        minecraftServerRepository.upsertHosts(serverId, normalizedHosts);
         eventPublisher.publishEvent(new MinecraftServerHostsChanged(serverId));
     }
 

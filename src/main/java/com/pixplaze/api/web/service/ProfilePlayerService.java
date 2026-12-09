@@ -1,5 +1,6 @@
 package com.pixplaze.api.web.service;
 
+import com.pixplaze.api.web.data.db.tables.pojos.Profile;
 import com.pixplaze.api.web.data.dto.ProfilePlayerInfo;
 import com.pixplaze.api.web.exception.http.NotFoundException;
 import com.pixplaze.api.web.repository.MinecraftServerRepository;
@@ -10,6 +11,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -26,6 +28,11 @@ public class ProfilePlayerService {
     public List<ProfilePlayerInfo> findPlayers(Long profileId) {
         return profilePlayerRepository.findWithServers(profileId);
     }
+
+    public Optional<Profile> findProfile(UUID uuid) {
+        return profilePlayerRepository.findProfile(uuid);
+    }
+
 
     /// Делает игрока основным для профиля на сервере.
     /// @throws NotFoundException игрок не принадлежит профилю или не состоит на сервере

@@ -42,7 +42,7 @@
 		<dependency>
 			<groupId>com.pixplaze.api</groupId>
 			<artifactId>pixplaze-ext-api</artifactId>
-			<version>1.0.3</version>
+			<version>1.0.4</version>
 		</dependency>
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
@@ -115,6 +115,11 @@
 			<artifactId>jjwt-jackson</artifactId>
 			<version>${jwt.version}</version>
 			<scope>runtime</scope>
+		</dependency>
+		<dependency>
+			<groupId>com.the13haven</groupId>
+			<artifactId>push2u-core</artifactId>
+			<version>0.3.0</version>
 		</dependency>
 
 		<dependency>

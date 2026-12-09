@@ -1,6 +1,7 @@
 package com.pixplaze.api.web.configuration.json;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.pixplaze.api.ext.data.sync.event.SynchronizationEvent;
 import org.springframework.boot.jackson.autoconfigure.JsonMapperBuilderCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -24,6 +25,7 @@ public class JsonConfiguration {
     @Profile("dev")
     public JsonMapper devSerializer() {
         return OAuthJsonMixin.register(JsonMapper.builder())
+                .addMixIn(SynchronizationEvent.class, SynchronizationEventMixin.class)
                 .findAndAddModules()
                 .propertyNamingStrategy(PropertyNamingStrategies.LOWER_CAMEL_CASE)
                 .disable(SerializationFeature.FAIL_ON_EMPTY_BEANS)
@@ -35,6 +37,7 @@ public class JsonConfiguration {
     @Profile("prod")
     public JsonMapper prodSerializer() {
         return OAuthJsonMixin.register(JsonMapper.builder())
+                .addMixIn(SynchronizationEvent.class, SynchronizationEventMixin.class)
                 .findAndAddModules()
                 .propertyNamingStrategy(PropertyNamingStrategies.LOWER_CAMEL_CASE)
                 .changeDefaultPropertyInclusion(v -> v.withValueInclusion(JsonInclude.Include.NON_NULL))

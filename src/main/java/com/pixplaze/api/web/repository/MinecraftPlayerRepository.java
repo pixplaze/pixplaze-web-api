@@ -91,6 +91,14 @@ public class MinecraftPlayerRepository {
                 .fetchInto(MinecraftPlayer.class);
     }
 
+    public List<Long> findAllPlayerProfiles(long serverId) {
+        return dslContext.select(MINECRAFT_PLAYER_PROFILE.PROFILE_ID)
+                .from(MINECRAFT_SERVER_PLAYER)
+                .join(MINECRAFT_PLAYER_PROFILE).on(MINECRAFT_PLAYER_PROFILE.MINECRAFT_PLAYER_UUID.eq(MINECRAFT_SERVER_PLAYER.MINECRAFT_PLAYER_UUID))
+                .where(MINECRAFT_SERVER_PLAYER.MINECRAFT_SERVER_ID.eq(serverId))
+                .fetchInto(Long.class);
+    }
+
     public boolean existsByUuid(UUID uuid) {
         return dslContext.fetchExists(
                 dslContext.selectOne()

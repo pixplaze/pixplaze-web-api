@@ -1,16 +1,13 @@
 package com.pixplaze.api.web.repository;
 
+import com.pixplaze.api.web.data.db.tables.pojos.Profile;
 import com.pixplaze.api.web.data.dto.ProfilePlayerInfo;
 import lombok.RequiredArgsConstructor;
 import org.jooq.DSLContext;
 import org.jooq.Records;
 import org.springframework.stereotype.Repository;
 
-import java.util.ArrayList;
-import java.util.Collection;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.UUID;
+import java.util.*;
 
 import static com.pixplaze.api.web.data.db.Tables.*;
 
@@ -80,6 +77,15 @@ public class ProfilePlayerRepository {
                 .where(MINECRAFT_SERVER_PLAYER.MINECRAFT_PLAYER_UUID.eq(playerUuid))
                 .execute();
         return true;
+    }
+
+    public Optional<Profile> findProfile(UUID uuid) {
+        return dslContext.select(
+                )
+                .from(MINECRAFT_PLAYER_PROFILE)
+                .join(PROFILE).on(PROFILE.ID.eq(MINECRAFT_PLAYER_PROFILE.PROFILE_ID))
+                .where(MINECRAFT_PLAYER_PROFILE.MINECRAFT_PLAYER_UUID.eq(uuid))
+                .fetchOptionalInto(Profile.class);
     }
 
     /// Голова скина игрока профиля: Base64 PNG без `data:`.

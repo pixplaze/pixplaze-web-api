@@ -94,6 +94,10 @@ public class FriendService {
                 .toList();
     }
 
+    public List<Long> findMutualFriendIds(Long profileId) {
+        return profileFriendRepository.findMutualIds(profileId);
+    }
+
     /// Что смотрящему видно из онлайна профиля: себе — все игроки, другу — кроме ванишей;
     /// «скрывать онлайн» — ни игроков, ни времени выхода.
     private OnlineProfile onlineProfile(List<ProfileFriendRepository.ProfileFriendPlayer> rows, boolean isSelf) {
