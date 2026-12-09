@@ -46,6 +46,18 @@ app:
           public-key: ${EC_PUBLIC_KEY}
         refresh:
           expiration.days: 30
+    web-push:
+      vapid:
+        private-key: ${VAPID_PRIVATE_KEY}
+        public-key: ${VAPID_PUBLIC_KEY}
+        subject: "mailto:test@email.com"
+      allowed-origins:
+        - "https://googleapis.com"
+        - "https://fcm.googleapis.com"
+        - "https://updates.push.services.mozilla.com"
+      allowed-domains:
+        - "push.apple.com"
+        - "notify.windows.com"
     cors:
       allowed-origins:
         - "https://pixplaze.net"
