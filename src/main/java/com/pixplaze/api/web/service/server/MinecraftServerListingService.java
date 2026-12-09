@@ -8,7 +8,6 @@ import com.pixplaze.api.web.data.server.ObservedState;
 import com.pixplaze.api.web.data.server.ServerHosts;
 import com.pixplaze.api.web.data.server.ServerPingTarget;
 import com.pixplaze.api.web.data.server.ServerRatingAggregate;
-import com.pixplaze.api.web.service.MinecraftServerMonitoringService;
 import com.pixplaze.api.web.service.MinecraftServerService;
 import com.pixplaze.api.web.service.server.model.MinecraftServerListing;
 import jakarta.annotation.PostConstruct;
@@ -22,7 +21,6 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.stereotype.Service;
 
-import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -50,7 +48,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class MinecraftServerListingService {
 
     private final MinecraftServerService minecraftServerService;
-    private final MinecraftServerMonitoringService monitoringService;
     private final MinecraftServerSnapshotStore minecraftServerSnapshotStore;
     private final MinecraftServerPingThrottle throttle;
     private final ExecutorService serverFetchExecutor;
@@ -216,11 +213,7 @@ public class MinecraftServerListingService {
     /// Один пинг: описание сервера и часть состояния. Причину НЕ глушим — пробрасываем в CompletableFuture
     /// (checked IOException заворачиваем в CompletionException), чтобы логирование/учёт шли на уровне CF-цепочки.
     private MinecraftServerInfo ping(ServerPingTarget target) {
-        try {
-            return monitoringService.ping(target.host(), target.port());
-        } catch (IOException e) {
-            throw new CompletionException(e);
-        }
+        return minecraftServerService.pingServer(target.host(), target.port()).orElse(null);
     }
 
     /// Корневая причина в компактном виде для лога: снимает обёртку CompletionException.

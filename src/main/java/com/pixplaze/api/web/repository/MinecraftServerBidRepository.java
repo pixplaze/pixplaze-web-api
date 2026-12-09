@@ -15,11 +15,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 
-import static com.pixplaze.api.web.data.db.Tables.MINECRAFT_SERVER;
-import static com.pixplaze.api.web.data.db.Tables.MINECRAFT_SERVER_BID;
-import static com.pixplaze.api.web.data.db.Tables.MINECRAFT_SERVER_HOST;
-import static com.pixplaze.api.web.data.db.Tables.PROFILE;
-import static com.pixplaze.api.web.data.db.Tables.VOUCHER_CODE;
+import static com.pixplaze.api.web.data.db.Tables.*;
 
 /// Коды регистрации серверов ({@code minecraft_server_bid}: сервер → ваучер) и чтение заявок — серверов с их кодом.
 @Repository
@@ -38,6 +34,39 @@ public class MinecraftServerBidRepository {
     /// Заявка по выданному коду (любого статуса: регистрация решает, что с ним делать).
     public Optional<ServerBid> findByVoucherCodeId(Long voucherCodeId) {
         return select(MINECRAFT_SERVER_BID.VOUCHER_CODE_ID.eq(voucherCodeId)).stream().findFirst();
+    }
+
+
+    public Optional<ServerBid> findByHost(String host, Integer port) {
+        return select(MINECRAFT_SERVER_HOST.ADDRESS.eq(host)
+                        .and(MINECRAFT_SERVER_HOST.PORT.eq(port))
+                        .and(MINECRAFT_SERVER_HOST.TYPE.eq(MinecraftServerHostInfo.Type.HOST)))
+                .stream()
+                .findFirst();
+    }
+
+    public boolean existAndNotExhausted(String code) {
+        return dslContext.fetchExists(
+                dslContext.selectOne()
+                        .from(MINECRAFT_SERVER_BID)
+                        .join(MINECRAFT_SERVER_HOST).on(MINECRAFT_SERVER_HOST.MINECRAFT_SERVER_ID.eq(MINECRAFT_SERVER_BID.MINECRAFT_SERVER_ID))
+                        .join(VOUCHER_CODE).on(VOUCHER_CODE.ID.eq(MINECRAFT_SERVER_BID.VOUCHER_CODE_ID))
+                        .where(VOUCHER_CODE.ACTIVATIONS_LIMIT.eq(-1).or(VOUCHER_CODE.ACTIVATIONS_REMAINING.gt(0)))
+                        .and(VOUCHER_CODE.CODE.eq(code))
+        );
+    }
+
+    public boolean existAndNotExhausted(String host, Integer port) {
+        return dslContext.fetchExists(
+                dslContext.selectOne()
+                        .from(MINECRAFT_SERVER_BID)
+                        .join(MINECRAFT_SERVER_HOST).on(MINECRAFT_SERVER_HOST.MINECRAFT_SERVER_ID.eq(MINECRAFT_SERVER_BID.MINECRAFT_SERVER_ID))
+                        .join(VOUCHER_CODE).on(VOUCHER_CODE.ID.eq(MINECRAFT_SERVER_BID.VOUCHER_CODE_ID))
+                        .where(VOUCHER_CODE.ACTIVATIONS_LIMIT.eq(-1).or(VOUCHER_CODE.ACTIVATIONS_REMAINING.gt(0)))
+                        .and(MINECRAFT_SERVER_HOST.ADDRESS.eq(host))
+                        .and(MINECRAFT_SERVER_HOST.PORT.eq(port))
+                        .and(MINECRAFT_SERVER_HOST.TYPE.eq(MinecraftServerHostInfo.Type.HOST))
+        );
     }
 
     /// Заявка сервера с последним выданным кодом.

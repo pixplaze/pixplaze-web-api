@@ -1,30 +1,30 @@
 package com.pixplaze.api.web.service.auth.device;
 
-import com.pixplaze.api.web.service.auth.device.model.DeviceAuthorizationContext;
 import com.pixplaze.api.ext.data.auth.Authority;
 import com.pixplaze.api.ext.data.auth.MinecraftServerAuthorizationDetails;
+import com.pixplaze.api.ext.data.auth.MinecraftServerTargets;
 import com.pixplaze.api.ext.data.auth.VerifiableAuthorizationTokenInfo;
+import com.pixplaze.api.ext.data.oauth.OAuthError;
 import com.pixplaze.api.ext.data.server.MinecraftServerHostInfo;
 import com.pixplaze.api.ext.data.server.MinecraftServerInfo;
-import com.pixplaze.api.ext.data.auth.MinecraftServerTargets;
 import com.pixplaze.api.web.data.db.tables.pojos.MinecraftServer;
-import com.pixplaze.api.web.data.server.MinecraftServerRegistrationStatus;
-import com.pixplaze.api.web.data.server.ServerBid;
 import com.pixplaze.api.web.data.dto.DeviceAuthorizationInfo;
+import com.pixplaze.api.web.data.server.ServerBid;
 import com.pixplaze.api.web.data.user.ApplicationClientPrincipal;
 import com.pixplaze.api.web.data.user.MinecraftServerPrincipal;
 import com.pixplaze.api.web.exception.MinecraftServerAddressTakenException;
+import com.pixplaze.api.web.exception.auth.DeviceAuthorizationException;
 import com.pixplaze.api.web.exception.http.ConflictException;
 import com.pixplaze.api.web.exception.http.ForbiddenException;
-import com.pixplaze.api.ext.data.oauth.OAuthError;
-import com.pixplaze.api.web.exception.auth.DeviceAuthorizationException;
 import com.pixplaze.api.web.mapper.MinecraftServerMapper;
 import com.pixplaze.api.web.service.MinecraftServerBidService;
 import com.pixplaze.api.web.service.MinecraftServerEnrollmentService;
 import com.pixplaze.api.web.service.MinecraftServerService;
 import com.pixplaze.api.web.service.auth.MinecraftServerAccessTokenService;
 import com.pixplaze.api.web.service.auth.RefreshTokenService;
+import com.pixplaze.api.web.service.auth.device.model.DeviceAuthorizationContext;
 import com.pixplaze.api.web.util.AddressUtils;
+import com.pixplaze.api.web.util.MinecraftServerUtils;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.NonNull;
 import org.springframework.dao.DuplicateKeyException;
@@ -32,11 +32,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.json.JsonMapper;
 
-import java.util.ArrayList;
-import java.util.EnumSet;
-import java.util.List;
-import java.util.Objects;
-import java.util.Optional;
+import java.util.*;
+
+import static com.pixplaze.api.ext.data.auth.MinecraftServerAuthorizationDetails.Stage.*;
 
 @Service
 @RequiredArgsConstructor
@@ -97,25 +95,40 @@ public class MinecraftServerAuthorizationStrategy implements DeviceAuthorization
      * Предварительная проверка (RFC 8628, этап device-request, до публикации сессии).
      * Регистрация ({@code id == null}): код из MOTD — код открытой заявки или уже зарегистрированного по нему
      * сервера. Повторная авторизация ({@code id != null}): сервер существует и не
-     * забанен. Атомарные проверки, смена статуса и погашение кода — в {@link #authorize}.
+     * забанен. Атомарные проверки, смена статуса и погашение кода — в {@link #resolveMinecraftServer}.
      */
     @Override
     public void validate(DeviceAuthorizationContext<MinecraftServerAuthorizationDetails> context) {
         final var authorizationDetails = requireDetails(context);
+        final var authorizationStage = authorizationDetails.stage();
         final var serverInfo = Optional.ofNullable(authorizationDetails.minecraftServerInfo())
                 .orElseThrow(() -> exceptionInvalidRequest("minecraftServerInfo is missing"));
 
-        if (serverInfo.id() == null) {
-            final var bid = findBid(authorizationDetails.inviteCode());
-            validateHosts(withBidHost(serverInfo, bid).hosts());
+        if (authorizationStage == PENDING_AUTHORIZATION) {
+            validateAuthorizationDetails(authorizationDetails);
+            final var minecraftServer = minecraftServerService.findById(serverInfo.id())
+                    .orElseThrow(() -> exceptionAccessDenied("server #%d does not exist".formatted(serverInfo.id())));
+            if (minecraftServer.getBannedAt() != null) {
+                throw exceptionAccessDenied("server #%d is banned".formatted(serverInfo.id()));
+            }
             return;
         }
 
-        validateAuthorizationDetails(authorizationDetails);
-        final var minecraftServer = minecraftServerService.findById(serverInfo.id())
-                .orElseThrow(() -> exceptionAccessDenied("server #%d does not exist".formatted(serverInfo.id())));
-        if (minecraftServer.getBannedAt() != null) {
-            throw exceptionAccessDenied("server #%d is banned".formatted(serverInfo.id()));
+        if (authorizationStage == PENDING_AUTO_REGISTRATION) {
+            require("authorizationDetails", authorizationDetails);
+            require("authorizationDetails.minecraftServerInfo", authorizationDetails.minecraftServerInfo());
+            require("authorizationDetails.minecraftServerInfo.hosts", authorizationDetails.minecraftServerInfo().hosts());
+
+            if (!minecraftServerBidService.existAndNotExhausted(authorizationDetails.inviteCode())) {
+                throw exceptionAccessDenied("no open bid for invite code '" + authorizationDetails.inviteCode() + "'");
+            }
+            return;
+        }
+
+        if (authorizationStage == PENDING_MANUAL_REGISTRATION) {
+            require("authorizationDetails", authorizationDetails);
+            require("authorizationDetails.minecraftServerInfo", authorizationDetails.minecraftServerInfo());
+            require("authorizationDetails.minecraftServerInfo.hosts", authorizationDetails.minecraftServerInfo().hosts());
         }
     }
 
@@ -123,7 +136,7 @@ public class MinecraftServerAuthorizationStrategy implements DeviceAuthorization
     @Transactional
     public VerifiableAuthorizationTokenInfo authorize(DeviceAuthorizationContext<MinecraftServerAuthorizationDetails> context) {
         final var authorizationDetails = requireDetails(context);
-        final var minecraftServer = authorize(authorizationDetails, context.approver());
+        final var minecraftServer = resolveMinecraftServer(authorizationDetails, context.approver());
 
         // Субъектный принципал появляется только здесь — после успешного резолва сервера.
         final var subjectPrincipal = new MinecraftServerPrincipal();
@@ -145,7 +158,7 @@ public class MinecraftServerAuthorizationStrategy implements DeviceAuthorization
         return Optional.ofNullable(context.details()).orElseThrow(() -> exceptionInvalidRequest("authorization_details are missing"));
     }
 
-    private MinecraftServer authorize(MinecraftServerAuthorizationDetails authorizationDetails, ApplicationClientPrincipal clientPrincipial) {
+    private MinecraftServer resolveMinecraftServer(MinecraftServerAuthorizationDetails authorizationDetails, ApplicationClientPrincipal clientPrincipial) {
         if (authorizationDetails.minecraftServerInfo().id() == null) {
             return registrateMinecraftServer(authorizationDetails, clientPrincipial);
         }
@@ -156,32 +169,35 @@ public class MinecraftServerAuthorizationStrategy implements DeviceAuthorization
     /// Регистрация по коду из MOTD — в {@link MinecraftServerEnrollmentService#connectPlugin}; здесь только перевод
     /// доменных отказов в OAuth: занятый адрес — {@code invalid_request}, прочее — {@code access_denied}.
     private MinecraftServer registrateMinecraftServer(MinecraftServerAuthorizationDetails authorizationDetails, ApplicationClientPrincipal clientPrincipial) {
-        final var minecraftServerBid = findBid(authorizationDetails.inviteCode());
         // Адрес игры — из заявки: его ввёл владелец, а плагин за NAT или прокси своего внешнего адреса не знает
-        final var minecraftServerInfo = withBidHost(authorizationDetails.minecraftServerInfo(), minecraftServerBid);
+        final var minecraftServerInfo = authorizationDetails.minecraftServerInfo();
         validateHosts(minecraftServerInfo.hosts());
 
+        ServerBid serverBidOptional = null;
+        if (authorizationDetails.stage() == PENDING_AUTO_REGISTRATION) {
+            final var code = authorizationDetails.inviteCode();
+            serverBidOptional = minecraftServerBidService.findByCode(code)
+                    .orElseThrow(() -> exceptionAccessDenied("no server bid with code '" + code + "'"));
+        }
+
+        if (authorizationDetails.stage() == PENDING_MANUAL_REGISTRATION) {
+            final var host = MinecraftServerUtils.gameHost(authorizationDetails.minecraftServerInfo().hosts()).get();
+            serverBidOptional = minecraftServerBidService.findByHost(AddressUtils.normalize(host.address()), host.port())
+                    .orElseThrow(() -> exceptionAccessDenied("no server bid with host '" + host.address() + ":" + host.port() + "'"));
+        }
+
+        if (serverBidOptional == null) {
+            throw exceptionAccessDenied("no server bid");
+        }
+
         try {
-            return minecraftServerEnrollmentService.connectPlugin(minecraftServerBid, minecraftServerInfo, clientPrincipial.getId());
+            return minecraftServerEnrollmentService.connectPlugin(serverBidOptional, minecraftServerInfo, clientPrincipial.getId());
         } catch (MinecraftServerAddressTakenException e) {
             throw new DeviceAuthorizationException(OAuthError.INVALID_REQUEST, "the server address is taken by another server", e);
         } catch (ConflictException | ForbiddenException e) {
             throw new DeviceAuthorizationException(OAuthError.ACCESS_DENIED,
-                    "registration by bid #%d approved by profile #%d refused".formatted(minecraftServerBid.serverId(), clientPrincipial.getId()), e);
+                    "registration by bid #%d approved by profile #%d refused".formatted(serverBidOptional.serverId(), clientPrincipial.getId()), e);
         }
-    }
-
-    /// Заявка по коду из MOTD: открытая или уже зарегистрированная по этому коду (пинг успел раньше плагина).
-    /// Код публичен, поэтому сам он ничего не даёт — регистрацию одобряет владелец заявки.
-    private ServerBid findBid(String inviteCode) {
-        if (inviteCode == null || inviteCode.isBlank()) {
-            throw exceptionInvalidRequest("inviteCode is missing");
-        }
-        return minecraftServerBidService.findByCode(inviteCode)
-                .filter(bid -> bid.status() == MinecraftServerRegistrationStatus.PENDING
-                        || bid.status() == MinecraftServerRegistrationStatus.ACTIVE)
-                .filter(bid -> bid.host() != null)
-                .orElseThrow(() -> exceptionAccessDenied("no open bid for invite code '%s'".formatted(inviteCode)));
     }
 
     /// Адреса для регистрации: игровой (HOST) — из заявки, присланный плагином игнорируется; у остальных
@@ -233,37 +249,49 @@ public class MinecraftServerAuthorizationStrategy implements DeviceAuthorization
                 .toList();
     }
 
-    private MinecraftServerAuthorizationDetails validateAuthorizationDetails(MinecraftServerAuthorizationDetails minecraftServerAuthorizationDetails) {
+    private MinecraftServerAuthorizationDetails validateAuthorizationDetails(MinecraftServerAuthorizationDetails authorizationDetails) {
         try {
-            Objects.requireNonNull(minecraftServerAuthorizationDetails, "'authorizationDetails' must not be null!");
-            Objects.requireNonNull(minecraftServerAuthorizationDetails.minecraftServerInfo(), "'authorizationDetails.minecraftServerInfo' must not be null!");
-            Objects.requireNonNull(minecraftServerAuthorizationDetails.minecraftServerInfo().id(), "'authorizationDetails.minecraftServerInfo.id' must not be null!");
+            Objects.requireNonNull(authorizationDetails, "'authorizationDetails' must not be null!");
+            Objects.requireNonNull(authorizationDetails.minecraftServerInfo(), "'authorizationDetails.minecraftServerInfo' must not be null!");
+            Objects.requireNonNull(authorizationDetails.minecraftServerInfo().id(), "'authorizationDetails.minecraftServerInfo.id' must not be null!");
 
             // Адреса при повторной авторизации необязательны: присланные перезаписывают сохранённые.
-            if (minecraftServerAuthorizationDetails.minecraftServerInfo().hosts() != null) {
-                validateHosts(minecraftServerAuthorizationDetails.minecraftServerInfo().hosts());
+            if (authorizationDetails.minecraftServerInfo().hosts() != null) {
+                validateHosts(authorizationDetails.minecraftServerInfo().hosts());
             }
         } catch (NullPointerException e) {
-            throw new DeviceAuthorizationException(OAuthError.INVALID_REQUEST, "a required re-authorization field is missing", e);
+            throw new DeviceAuthorizationException(OAuthError.INVALID_REQUEST, "required field is missing", e);
         }
 
-        return minecraftServerAuthorizationDetails;
+        return authorizationDetails;
+    }
+
+    private static <T> T require(String name, T value) {
+        if (value == null || value instanceof String string && string.isBlank()) {
+            throw new DeviceAuthorizationException(OAuthError.INVALID_REQUEST, "required field is missing: '" + name + "'");
+        }
+
+        return value;
     }
 
     /// Каждая запись полная, порт в диапазоне, тип не повторяется — иначе ограничения БД дали бы 500.
-    private static void validateHosts(List<MinecraftServerHostInfo> hosts) {
+    private static List<MinecraftServerHostInfo> validateHosts(List<MinecraftServerHostInfo> hosts) {
         final var types = EnumSet.noneOf(MinecraftServerHostInfo.Type.class);
         for (final var host : hosts) {
-            Objects.requireNonNull(host, "'authorizationDetails.minecraftServerInfo.hosts[]' must not be null!");
-            final var type = Objects.requireNonNull(host.type(), "'hosts[].type' must not be null!");
-            final var address = Objects.requireNonNull(host.address(), "'hosts[].address' must not be null!");
-            final var port = Objects.requireNonNull(host.port(), "'hosts[].port' must not be null!");
+            require("authorizationDetails.minecraftServerInfo.hosts[]", host);
+            final var type = require("hosts[].type", host.type());
+            final var address = require("hosts[].address", host.address());
+            final var port = require("hosts[].port", host.port());
 
             if (address.isBlank() || port < 1 || port > 65535 || !types.add(type)) {
-                throw new DeviceAuthorizationException(OAuthError.INVALID_REQUEST,
-                        "invalid or duplicate host %s '%s:%d'".formatted(type, address, port));
+                throw new DeviceAuthorizationException(
+                        OAuthError.INVALID_REQUEST,
+                        "invalid or duplicate host %s '%s:%d'"
+                                .formatted(type, address, port));
             }
         }
+
+        return hosts;
     }
 
     private @NonNull DeviceAuthorizationException exceptionInvalidRequest(String reason) {
