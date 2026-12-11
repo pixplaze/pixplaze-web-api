@@ -4,7 +4,8 @@ import com.pixplaze.api.web.data.user.ApplicationClientPrincipal;
 import com.pixplaze.api.web.service.notifications.NotificationService;
 import com.pixplaze.api.web.service.notifications.WebPushSubscriptionService;
 import com.pixplaze.api.web.service.notifications.data.Notification;
-import com.pixplaze.api.web.service.notifications.data.SyncSubscriptionRequest;
+import com.pixplaze.api.web.service.notifications.data.WebPushSubscriptionInfo;
+import com.pixplaze.api.web.service.notifications.data.WebPushSubscriptionSynchronizationRequest;
 import com.the13haven.push2u.VapidSigner;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -13,7 +14,6 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.Map;
 import java.util.UUID;
 
 @RestController
@@ -46,18 +46,17 @@ public class NotificationController {
      * Синхронизация подписки текущего устройства.
      * subscription == null означает отсутствие подписки.
      */
-    @PutMapping("/subscriptions")
-    public ResponseEntity<Void> syncSubscription(
+    @PostMapping("/subscriptions")
+    public ResponseEntity<WebPushSubscriptionInfo> syncSubscription(
             @AuthenticationPrincipal ApplicationClientPrincipal clientPrincipal,
-            @Valid @RequestBody SyncSubscriptionRequest request
+            @Valid @RequestBody WebPushSubscriptionSynchronizationRequest request
     ) {
-        subscriptions.sync(
+        final var result = subscriptions.synchronize(
                 clientPrincipal.getId(),
-                request.deviceId(),
-                request.subscription()
+                request
         );
 
-        return ResponseEntity.noContent().build();
+        return ResponseEntity.ok(result);
     }
 
     /**

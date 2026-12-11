@@ -1,5 +1,6 @@
 package com.pixplaze.api.web.service.notifications;
 
+import com.pixplaze.api.web.mapper.WebPushSubscriptionMapper;
 import com.pixplaze.api.web.repository.NotificationSubscriptionRepository;
 import com.pixplaze.api.web.service.notifications.data.Notification;
 import com.pixplaze.api.web.service.notifications.data.NotificationSenderType;
@@ -22,6 +23,7 @@ public class WebPushNotificationDistributor implements NotificationDistributor {
     private final PushSender pushSender;
     private final NotificationSubscriptionRepository repository;
     private final JsonMapper jsonMapper;
+    private final WebPushSubscriptionMapper webPushSubscriptionMapper;
 
     @Override
     public NotificationSenderType type() {
@@ -39,7 +41,10 @@ public class WebPushNotificationDistributor implements NotificationDistributor {
             long profileId,
             Notification notification
     ) {
-        var subscriptions = repository.findAllByUserId(profileId);
+        var subscriptions = repository.findAllByUserId(profileId)
+                .stream()
+                .map(webPushSubscriptionMapper::toInfo)
+                .toList();
 
         if (subscriptions.isEmpty()) {
             return;
@@ -90,7 +95,7 @@ public class WebPushNotificationDistributor implements NotificationDistributor {
                             stored.deviceId()
                     );
 
-                    repository.deleteById(stored.id());
+                    repository.deleteByEndpoint(stored.endpoint());
                 }
 
                 case PushOutcome.RetryableFailure failure ->

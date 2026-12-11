@@ -1,8 +1,9 @@
 package com.pixplaze.api.web.service.notifications;
 
+import com.pixplaze.api.web.mapper.WebPushSubscriptionMapper;
 import com.pixplaze.api.web.repository.NotificationSubscriptionRepository;
-import com.pixplaze.api.web.service.notifications.data.BrowserSubscription;
-import com.pixplaze.api.web.service.notifications.data.WebPushSubscription;
+import com.pixplaze.api.web.service.notifications.data.WebPushSubscriptionInfo;
+import com.pixplaze.api.web.service.notifications.data.WebPushSubscriptionSynchronizationRequest;
 import com.the13haven.push2u.EndpointAssessment;
 import com.the13haven.push2u.EndpointPolicy;
 import com.the13haven.push2u.Subscription;
@@ -21,26 +22,14 @@ public class WebPushSubscriptionService {
 
     private final NotificationSubscriptionRepository repository;
     private final EndpointPolicy endpointPolicy;
+    private final WebPushSubscriptionMapper webPushSubscriptionMapper;
 
-    @Transactional
-    public void sync(
-            long userId,
-            UUID deviceId,
-            BrowserSubscription subscription
-    ) {
-        // null означает, что браузер больше не подписан.
-        if (subscription == null) {
-            repository.deleteByUserIdAndDeviceId(userId, deviceId);
-            return;
-        }
-
-        final Subscription validated;
-
+    private void validateSubscription(WebPushSubscriptionInfo subscription) {
         try {
-            validated = Subscription.fromBase64(
+            Subscription.fromBase64(
                     subscription.endpoint(),
-                    subscription.keys().p256dh(),
-                    subscription.keys().auth()
+                    subscription.p256dh(),
+                    subscription.auth()
             );
         } catch (IllegalArgumentException e) {
             throw new ResponseStatusException(
@@ -48,11 +37,11 @@ public class WebPushSubscriptionService {
                     "Invalid push subscription"
             );
         }
+    }
 
-        // Проверяем endpoint по тому же allowlist,
-        // который использует PushSender.
+    private void validateAssessment(WebPushSubscriptionInfo subscription) {
         var assessment = endpointPolicy.assess(
-                URI.create(validated.endpoint())
+                URI.create(subscription.endpoint())
         );
 
         if (assessment instanceof EndpointAssessment.Refused) {
@@ -61,28 +50,17 @@ public class WebPushSubscriptionService {
                     "Push endpoint is not allowed"
             );
         }
+    }
 
-        // Не допускаем привязку уже зарегистрированного
-        // устройства к другому пользователю.
-        repository.findByEndpoint(validated.endpoint())
-                .filter(existing ->
-                        existing.profileId() != userId || !existing.deviceId().equals(deviceId)
-                )
-                .ifPresent(existing -> {
-                    throw new ResponseStatusException(
-                            HttpStatus.CONFLICT,
-                            "Subscription already belongs to another device"
-                    );
-                });
-
-        repository.upsert(new WebPushSubscription(
-                UUID.randomUUID(),
-                userId,
-                deviceId,
-                validated.endpoint(),
-                subscription.keys().p256dh(),
-                subscription.keys().auth()
-        ));
+    @Transactional
+    public WebPushSubscriptionInfo synchronize(
+            Long profileId,
+            WebPushSubscriptionSynchronizationRequest request
+    ) {
+        final var subscription = webPushSubscriptionMapper.toInfo(profileId, request);
+        validateSubscription(subscription);
+        validateAssessment(subscription);
+        return webPushSubscriptionMapper.toInfo(repository.upsert(subscription));
     }
 
     @Transactional

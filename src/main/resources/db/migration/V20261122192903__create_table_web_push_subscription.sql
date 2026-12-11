@@ -1,5 +1,4 @@
 CREATE TABLE web_push_subscription (
-    id UUID PRIMARY KEY,
     profile_id BIGINT NOT NULL REFERENCES profile(id) ON DELETE CASCADE,
     device_id UUID NOT NULL,
 
