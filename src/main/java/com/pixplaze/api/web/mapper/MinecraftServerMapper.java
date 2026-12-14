@@ -49,6 +49,7 @@ public interface MinecraftServerMapper {
                         .filter(Objects::nonNull)
                         .map(MinecraftPlayerInfo::username)
                         .filter(Objects::nonNull)
+                        .distinct()
                         .toList());
             }
         }

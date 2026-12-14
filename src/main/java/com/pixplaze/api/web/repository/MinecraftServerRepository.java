@@ -90,7 +90,7 @@ public class MinecraftServerRepository {
 
     private static Condition gameHost(String address, Integer port) {
         return MINECRAFT_SERVER_HOST.TYPE.eq(MinecraftServerHostInfo.Type.HOST)
-                .and(MINECRAFT_SERVER_HOST.ADDRESS.eq(AddressUtils.normalizeHost(address)))
+                .and(MINECRAFT_SERVER_HOST.ADDRESS.eq(AddressUtils.normalize(address)))
                 .and(MINECRAFT_SERVER_HOST.PORT.eq(port));
     }
 
@@ -116,7 +116,7 @@ public class MinecraftServerRepository {
                 .map(host -> dslContext.insertInto(MINECRAFT_SERVER_HOST)
                         .set(MINECRAFT_SERVER_HOST.MINECRAFT_SERVER_ID, serverId)
                         .set(MINECRAFT_SERVER_HOST.TYPE, Objects.requireNonNull(host.type(), "Host 'type' must not be null!"))
-                        .set(MINECRAFT_SERVER_HOST.ADDRESS, AddressUtils.normalizeHost(host.address()))
+                        .set(MINECRAFT_SERVER_HOST.ADDRESS, AddressUtils.normalize(host.address()))
                         .set(MINECRAFT_SERVER_HOST.PORT, host.port())
                         .set(MINECRAFT_SERVER_HOST.UPDATED_AT, DSL.currentOffsetDateTime())
                         .onConflict(MINECRAFT_SERVER_HOST.MINECRAFT_SERVER_ID, MINECRAFT_SERVER_HOST.TYPE)

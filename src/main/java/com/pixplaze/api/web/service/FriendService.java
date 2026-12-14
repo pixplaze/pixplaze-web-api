@@ -1,29 +1,18 @@
 package com.pixplaze.api.web.service;
 
-import com.pixplaze.api.web.data.dto.FriendInfo;
-import com.pixplaze.api.web.data.dto.FriendOnlineInfo;
-import com.pixplaze.api.web.exception.http.BadRequestException;
-import com.pixplaze.api.web.exception.http.NotFoundException;
-import com.pixplaze.api.web.repository.ProfileFriendRepository;
-import com.pixplaze.api.web.repository.ProfileFriendRepository.ProfilePlayerRow;
-import com.pixplaze.api.web.repository.ProfileRepository;
 import com.pixplaze.api.ext.data.server.MinecraftServerInfo;
+import com.pixplaze.api.web.data.dto.FriendOnlineInfo;
+import com.pixplaze.api.web.data.dto.ProfileFriendship;
+import com.pixplaze.api.web.exception.http.BadRequestException;
+import com.pixplaze.api.web.repository.ProfileFriendRepository;
+import com.pixplaze.api.web.repository.ProfilePlayerRepository.PlayerHead;
 import com.pixplaze.api.web.service.presence.MinecraftPresenceStore;
 import com.pixplaze.api.web.service.presence.MinecraftPresenceStore.PlayerPresence;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
-import java.util.ArrayList;
-import java.util.Collection;
-import java.util.Comparator;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Optional;
+import java.time.OffsetDateTime;
+import java.util.*;
 import java.util.stream.Collectors;
 
 /**
@@ -36,36 +25,56 @@ import java.util.stream.Collectors;
 public class FriendService {
 
     private final ProfileFriendRepository profileFriendRepository;
-    private final ProfileRepository profileRepository;
     private final MinecraftPresenceStore minecraftPresenceStore;
     private final MinecraftServerService minecraftServerService;
 
-    /// Друзья со статусом: взаимные, исходящие (профиль добавил) и входящие (профиль добавили).
-    public List<FriendInfo> findFriends(Long profileId) {
-        final var incoming = profileFriendRepository.findIncoming(profileId);
-        final var incomingIds = new HashSet<Long>();
-        incoming.forEach(ref -> incomingIds.add(ref.id()));
+    /// Короче — слишком много совпадений, поиск превращается в перебор профилей.
+    static final int SEARCH_MIN_LENGTH = 2;
 
-        final var friends = new LinkedHashMap<Long, FriendInfo>();
-        profileFriendRepository.findOutgoing(profileId).forEach(ref -> friends.put(ref.id(), new FriendInfo(ref.id(), ref.name(),
-                incomingIds.contains(ref.id()) ? FriendInfo.Status.MUTUAL : FriendInfo.Status.OUTGOING)));
-        incoming.forEach(ref -> friends.putIfAbsent(ref.id(), new FriendInfo(ref.id(), ref.name(), FriendInfo.Status.INCOMING)));
-        return List.copyOf(friends.values());
+    /// Друзья со статусом: взаимные, исходящие (профиль добавил) и входящие (профиль добавили).
+    public List<ProfileFriendship> findFriends(Long profileId) {
+        return profileFriendRepository.findFriends(profileId)
+                .stream()
+                .map(FriendService::toProfileFriendship)
+                .toList();
     }
 
     /// Добавляет в друзья по имени профиля. Дружбой это станет, когда добавят в ответ.
-    public void add(Long profileId, String friendName) {
-        final var friend = profileRepository.findByUsername(friendName)
-                .orElseThrow(() -> new NotFoundException("Profile '%s' not found".formatted(friendName)));
-        if (Objects.equals(friend.getId(), profileId)) {
+    public void add(Long profileId, Long friendProfileId) {
+        if (Objects.equals(profileId, friendProfileId)) {
             throw new BadRequestException("Cannot add yourself as a friend");
         }
-        profileFriendRepository.add(profileId, friend.getId());
+        profileFriendRepository.add(profileId, friendProfileId);
     }
 
     /// Убирает друга со своей стороны; его строка («он добавил меня») остаётся.
     public void remove(Long profileId, Long friendProfileId) {
         profileFriendRepository.remove(profileId, friendProfileId);
+    }
+
+    /// Профили, чьё имя или ник привязанного игрока начинается с `query` (без учёта регистра), кроме самого
+    /// профиля: не больше [#SEARCH_LIMIT], по имени, с головой скина и отношением к искавшему.
+    public List<ProfileFriendship> search(Long profileId, String query, int limit, int offset) {
+        final var trimmed = query == null ? "" : query.strip();
+        if (trimmed.length() < SEARCH_MIN_LENGTH) {
+            throw new BadRequestException("Search query must be at least %d characters".formatted(SEARCH_MIN_LENGTH));
+        }
+        final var found = profileFriendRepository.searchFriends(profileId, trimmed, limit, offset);
+        if (found.isEmpty()) return List.of();
+
+        return found.stream()
+                .map(FriendService::toProfileFriendship)
+                .toList();
+    }
+
+    /// Голова игрока, чей ник начинается с запроса, иначе первого по нику; `heads` — по нику, только с головой.
+    static String headOf(List<PlayerHead> heads, String query) {
+        return heads.stream()
+                .filter(head -> head.username().regionMatches(true, 0, query, 0, query.length()))
+                .findFirst()
+                .or(() -> heads.stream().findFirst())
+                .map(PlayerHead::skinHead)
+                .orElse(null);
     }
 
     /// Онлайн самого профиля и всех взаимных друзей: игроки в сети с сервером и время выхода.
@@ -74,37 +83,47 @@ public class FriendService {
         profileIds.add(profileId);
         profileIds.addAll(profileFriendRepository.findMutualIds(profileId));
 
-        final var rowsByProfile = new LinkedHashMap<Long, List<ProfilePlayerRow>>();
-        profileFriendRepository.findProfilePlayers(profileIds)
-                .forEach(row -> rowsByProfile.computeIfAbsent(row.profileId(), id -> new ArrayList<>()).add(row));
-
-        final var presences = new LinkedHashMap<Long, List<PlayerPresence>>();
-        rowsByProfile.forEach((id, rows) -> presences.put(id, visiblePresences(rows, id.equals(profileId))));
-        final var servers = serversOf(presences.values());
-
-        final var result = new ArrayList<FriendOnlineInfo>();
-        rowsByProfile.forEach((id, rows) -> result.add(toOnlineInfo(rows, presences.get(id), servers, id.equals(profileId))));
-        return result;
+        final var profiles = profileFriendRepository.findProfilePlayers(profileIds).stream()
+                .collect(Collectors.groupingBy(ProfileFriendRepository.ProfileFriendPlayer::id, LinkedHashMap::new, Collectors.toList()))
+                .values().stream()
+                .map(rows -> onlineProfile(rows, rows.get(0).id().equals(profileId)))
+                .toList();
+        final var servers = serversOf(profiles);
+        return profiles.stream()
+                .map(profile -> profile.toInfo(servers))
+                .toList();
     }
 
-    /// Игроки профиля в сети, которых видно смотрящему: себе — все, другу — кроме ванишей; «скрывать онлайн» — никого.
-    private List<PlayerPresence> visiblePresences(List<ProfilePlayerRow> rows, boolean isSelf) {
-        if (rows.get(0).isOnlineHidden() && !isSelf) {
-            return List.of();
+    public List<Long> findMutualFriendIds(Long profileId) {
+        return profileFriendRepository.findMutualIds(profileId);
+    }
+
+    /// Что смотрящему видно из онлайна профиля: себе — все игроки, другу — кроме ванишей;
+    /// «скрывать онлайн» — ни игроков, ни времени выхода.
+    private OnlineProfile onlineProfile(List<ProfileFriendRepository.ProfileFriendPlayer> rows, boolean isSelf) {
+        final var first = rows.get(0);
+        if (first.isOnlineHidden() && !isSelf) {
+            return new OnlineProfile(first.id(), first.username(), null, List.of());
         }
-        return rows.stream()
-                .map(ProfilePlayerRow::playerUuid)
+        final var lastSeenAt = rows.stream()
+                .map(ProfileFriendRepository.ProfileFriendPlayer::lastSeenAt)
+                .filter(Objects::nonNull)
+                .max(Comparator.naturalOrder())
+                .orElse(null);
+        final var presences = rows.stream()
+                .map(ProfileFriendRepository.ProfileFriendPlayer::playerUuid)
                 .filter(Objects::nonNull)
                 .map(minecraftPresenceStore::find)
                 .flatMap(Optional::stream)
                 .filter(presence -> isSelf || !Boolean.TRUE.equals(presence.player().isHidden()))
                 .toList();
+        return new OnlineProfile(first.id(), first.username(), lastSeenAt, presences);
     }
 
     /// Серверы, на которых сейчас игроки, — одним чтением снапшота, кратко: id, название и адреса.
-    private Map<Long, MinecraftServerInfo> serversOf(Collection<List<PlayerPresence>> presences) {
-        final var ids = presences.stream()
-                .flatMap(List::stream)
+    private Map<Long, MinecraftServerInfo> serversOf(List<OnlineProfile> profiles) {
+        final var ids = profiles.stream()
+                .flatMap(profile -> profile.presences().stream())
                 .map(PlayerPresence::minecraftServerId)
                 .collect(Collectors.toCollection(LinkedHashSet::new));
         if (ids.isEmpty()) {
@@ -116,23 +135,28 @@ public class FriendService {
         return servers;
     }
 
-    private FriendOnlineInfo toOnlineInfo(List<ProfilePlayerRow> rows, List<PlayerPresence> presences,
-                                          Map<Long, MinecraftServerInfo> servers, boolean isSelf) {
-        final var first = rows.get(0);
-        if (first.isOnlineHidden() && !isSelf) {
-            return new FriendOnlineInfo(first.profileId(), first.profileName(), List.of(), null);
-        }
+    /// Онлайн профиля, уже отфильтрованный для смотрящего ([#onlineProfile]); живёт один вызов [#findOnline].
+    private record OnlineProfile(Long profileId, String name, OffsetDateTime lastSeenAt, List<PlayerPresence> presences) {
 
-        final var lastSeenAt = rows.stream()
-                .map(ProfilePlayerRow::lastSeenAt)
-                .filter(Objects::nonNull)
-                .max(Comparator.naturalOrder())
-                .orElse(null);
-        final var players = presences.stream()
-                .map(presence -> new FriendOnlineInfo.Player(presence.player().uuid(), presence.player().username(),
-                        servers.getOrDefault(presence.minecraftServerId(),
-                                MinecraftServerInfo.brief(presence.minecraftServerId(), null, List.of()))))
-                .toList();
-        return new FriendOnlineInfo(first.profileId(), first.profileName(), players, lastSeenAt);
+        /// Сервер, которого нет в `servers` (web-api его ещё не знает), — только с id.
+        FriendOnlineInfo toInfo(Map<Long, MinecraftServerInfo> servers) {
+            final var players = presences.stream()
+                    .map(presence -> new FriendOnlineInfo.Player(
+                            presence.player().uuid(),
+                            presence.player().username(),
+                            servers.getOrDefault(presence.minecraftServerId(),
+                                    MinecraftServerInfo.brief(presence.minecraftServerId(), null, List.of()))))
+                    .toList();
+            return new FriendOnlineInfo(profileId, name, players, lastSeenAt);
+        }
+    }
+
+    private static ProfileFriendship toProfileFriendship(ProfileFriendRepository.ProfileFriendPlayer profileFriendPlayer) {
+        return new ProfileFriendship(
+                profileFriendPlayer.id(),
+                profileFriendPlayer.username(),
+                profileFriendPlayer.skinHeadBase64(),
+                profileFriendPlayer.status()
+        );
     }
 }

@@ -16,8 +16,8 @@ import com.pixplaze.api.web.repository.ProfileRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -77,10 +77,6 @@ public class ProfileService {
             profile.setEmail(request.email());
         }
 
-        if (request.isOnlineHidden() != null) {
-            profile.setIsOnlineHidden(request.isOnlineHidden());
-        }
-
         try {
             profileRepository.update(profile);
         } catch (DuplicateKeyException e) {
@@ -102,10 +98,6 @@ public class ProfileService {
         return profileRepository.getProfiles(limit, offset).stream()
                 .map(profileMapper::toInfo)
                 .toList();
-    }
-
-    public List<Profile> getProfiles(String username) {
-        return profileRepository.getAllByUsernameStartingWith(username);
     }
 
     /**

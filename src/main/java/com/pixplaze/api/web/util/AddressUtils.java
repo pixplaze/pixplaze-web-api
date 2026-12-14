@@ -15,8 +15,13 @@ public class AddressUtils {
         return request.getRemoteAddr();
     }
 
-    public static String normalizeHost(String address) {
-        return address == null ? null : address.strip().toLowerCase(Locale.ROOT);
+    public static String normalize(String address) {
+        if (address == null) return null;
+
+        return address.trim().replace("https://", "")
+                .replace("http://", "")
+                .replace("127.0.0.1", "localhost")
+                .toLowerCase(Locale.ROOT);
     }
 
     /// Адрес для показа человеку и копирования в клиент: {@code address:port}.
@@ -40,7 +45,7 @@ public class AddressUtils {
 
     /// Адрес этой же машины: {@code localhost}, {@code 127.x.x.x}, {@code ::1}. Такие адреса бывают только в разработке.
     public static boolean isLoopback(String address) {
-        final var host = normalizeHost(address);
+        final var host = normalize(address);
         if (host == null) {
             return false;
         }

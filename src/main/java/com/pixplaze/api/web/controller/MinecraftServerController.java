@@ -4,6 +4,7 @@ import com.pixplaze.api.ext.data.server.MinecraftServerHeartbeatInfo;
 import com.pixplaze.api.ext.data.server.MinecraftServerHeartbeatResponse;
 import com.pixplaze.api.ext.data.server.MinecraftServerInfo;
 import com.pixplaze.api.ext.data.server.MinecraftServerStateInfo;
+import com.pixplaze.api.ext.data.sync.event.SynchronizationEvent;
 import com.pixplaze.api.web.data.dto.MinecraftServerBidInfo;
 import com.pixplaze.api.web.data.dto.MinecraftServerBidRequest;
 import com.pixplaze.api.web.data.dto.MinecraftServerBidResponse;
@@ -13,6 +14,7 @@ import com.pixplaze.api.web.data.user.MinecraftServerPrincipal;
 import com.pixplaze.api.web.service.MinecraftServerBidService;
 import com.pixplaze.api.web.service.MinecraftServerService;
 import com.pixplaze.api.web.service.ServerAccessService;
+import com.pixplaze.api.web.service.server.MinecraftServerSynchronizationService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -24,7 +26,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
-import java.util.Map;
+import java.util.Set;
 
 @RestController
 @RequestMapping("/servers")
@@ -32,16 +34,18 @@ public class MinecraftServerController {
     private final MinecraftServerService minecraftServerService;
     private final MinecraftServerBidService minecraftServerBidService;
     private final ServerAccessService serverAccessService;
+    private final MinecraftServerSynchronizationService minecraftServerSynchronizationService;
 
     @Autowired
     public MinecraftServerController(
             MinecraftServerService minecraftServerService,
             MinecraftServerBidService minecraftServerBidService,
-            ServerAccessService serverAccessService
-    ) {
+            ServerAccessService serverAccessService,
+            MinecraftServerSynchronizationService minecraftServerSynchronizationService) {
         this.minecraftServerService = minecraftServerService;
         this.minecraftServerBidService = minecraftServerBidService;
         this.serverAccessService = serverAccessService;
+        this.minecraftServerSynchronizationService = minecraftServerSynchronizationService;
     }
 
     /// Публичный листинг серверов из материализованного снапшота (пагинация; тир зависит от online/plugin).
@@ -61,6 +65,16 @@ public class MinecraftServerController {
             @PathVariable Long id
     ) {
         return ResponseEntity.ofNullable(minecraftServerService.getServerInfo(id));
+    }
+
+    @PreAuthorize("hasRole('MINECRAFT_SERVER')")
+    @PutMapping("/synchronize")
+    public ResponseEntity<?> synchronize(
+            @AuthenticationPrincipal MinecraftServerPrincipal clientPrincipal,
+            @RequestBody Set<SynchronizationEvent> synchronizationEvent
+    ) {
+        minecraftServerSynchronizationService.synchronize(synchronizationEvent);
+        return ResponseEntity.ok().build();
     }
 
     /// Освежение состояния: веб-апп шлёт id видимых серверов → их {@link MinecraftServerStateInfo} из снапшота
@@ -96,7 +110,7 @@ public class MinecraftServerController {
     /// Игрок оценивает сервер (1..5). Identity голосующего — из токена, не из тела: один голос
     /// на игрока (повторный вызов переголосовывает). Рейтинг персистится в БД. Оценивать может только
     /// профиль с привязанным игроком.
-    @PreAuthorize("hasRole('USER') and @profileAccess.hasLinkedPlayer(principal)")
+    @PreAuthorize("hasRole('USER') and @serverAccess.hasLinkedPlayer(principal)")
     @PostMapping("/rate/{serverId}")
     public void rate(
             @AuthenticationPrincipal ApplicationClientPrincipal principal,

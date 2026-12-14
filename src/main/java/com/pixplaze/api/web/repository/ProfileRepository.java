@@ -1,7 +1,6 @@
 package com.pixplaze.api.web.repository;
 
 import com.pixplaze.api.web.data.db.tables.pojos.Profile;
-import com.pixplaze.api.web.exception.http.NotImplementedException;
 import lombok.AllArgsConstructor;
 import org.jooq.DSLContext;
 import org.springframework.stereotype.Repository;
@@ -41,7 +40,6 @@ public class ProfileRepository {
                 .set(PROFILE.NAME, profile.getName())
                 .set(PROFILE.EMAIL, profile.getEmail())
                 .set(PROFILE.PASSWORD, profile.getPassword())
-                .set(PROFILE.IS_ONLINE_HIDDEN, profile.getIsOnlineHidden())
                 .where(PROFILE.ID.eq(profile.getId()))
                 .returning(PROFILE)
                 .fetchOneInto(Profile.class);
@@ -85,11 +83,5 @@ public class ProfileRepository {
         return dslContext.select().from(PROFILE)
                 .where(PROFILE.ID.eq(id))
                 .fetchOptionalInto(Profile.class);
-    }
-
-    public List<Profile> getAllByUsernameStartingWith(String username) {
-        return dslContext.select().from(PROFILE)
-                .where(PROFILE.NAME.like(username + "%"))
-                .fetchInto(Profile.class);
     }
 }

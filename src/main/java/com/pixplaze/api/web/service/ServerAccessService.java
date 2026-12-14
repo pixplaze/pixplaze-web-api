@@ -109,6 +109,17 @@ public class ServerAccessService {
         return new PluginAccessTokenResponse(pluginAccessTokenService.issue(principal), pluginAccessTokenService.getExpiresInSeconds());
     }
 
+    public boolean hasLinkedPlayer(Object principal) {
+        final var linked = principal instanceof ApplicationClientPrincipal profile
+                && profile.getId() != null
+                && minecraftPlayerRepository.hasLinkedPlayer(profile.getId());
+        if (!linked) {
+            log.debug("Access refused: {} has no linked player", principal instanceof ApplicationClientPrincipal profile
+                    ? "profile #" + profile.getId() : "not a profile principal");
+        }
+        return linked;
+    }
+
     /// Может ли текущий пользователь выполнить операцию с правом {@code permission} над сервером.
     /// Объединяет системные права из токена (например, администратор) и игровые права на этом сервере.
     public boolean can(Long serverId, String permission) {

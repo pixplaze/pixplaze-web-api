@@ -10,6 +10,7 @@ import com.pixplaze.api.web.data.server.ServerBid;
 import com.pixplaze.api.web.data.voucher.VoucherCodeType;
 import com.pixplaze.api.web.exception.MinecraftServerAddressTakenException;
 import com.pixplaze.api.web.exception.http.ConflictException;
+import com.pixplaze.api.web.exception.voucher.VoucherCodeValidationException;
 import com.pixplaze.api.web.repository.MinecraftServerBidRepository;
 import com.pixplaze.api.web.repository.MinecraftServerRepository;
 import lombok.RequiredArgsConstructor;
@@ -78,9 +79,20 @@ public class MinecraftServerBidService {
 
     /// Заявка по коду регистрации (любого статуса); неизвестный код или код не заявки — пусто.
     public Optional<ServerBid> findByCode(String code) {
-        return voucherCodeService.findByCode(code)
-                .filter(voucher -> voucher.getType() == VoucherCodeType.INVITE_MINECRAFT_SERVER)
-                .flatMap(voucher -> minecraftServerBidRepository.findByVoucherCodeId(voucher.getId()));
+        try {
+            final var voucherCode = voucherCodeService.load(code, VoucherCodeType.INVITE_MINECRAFT_SERVER);
+            return minecraftServerBidRepository.findByVoucherCodeId(voucherCode.getId());
+        } catch (VoucherCodeValidationException e) {
+            return Optional.empty();
+        }
+    }
+
+    public Optional<ServerBid> findByHost(String host, Integer port) {
+        return minecraftServerBidRepository.findByHost(host, port);
+    }
+
+    public boolean existAndNotExhausted(String code) {
+        return minecraftServerBidRepository.existAndNotExhausted(code);
     }
 
     /// Заявка сервера с последним кодом.
